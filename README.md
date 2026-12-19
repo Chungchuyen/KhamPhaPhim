@@ -46,3 +46,21 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 *(Sản phẩm này sử dụng TMDB API nhưng không được TMDB chứng thực hay
 chứng nhận.)*
+
+## Mã nguồn
+
+Khung ứng dụng Android (Kotlin + Jetpack Compose) nằm ngay ở thư mục gốc
+của repository này: mô-đun `app`, mã nguồn trong
+`app/src/main/java/com/phimhay/khampha/`.
+
+Bản đầu gồm: Trang chủ, Bảng xếp hạng, Chi tiết phim, Tìm kiếm và Danh
+sách của tôi; dữ liệu thật từ KKPhim/PhimAPI và NguonC được gộp theo mã
+TMDB để tính điểm quan tâm tại Việt Nam.
+
+Dựng ứng dụng (cần JDK 17 trở lên và Android SDK 35):
+
+```bash
+./gradlew assembleDebug
+```
+
+Tệp cài đặt nằm ở `app/build/outputs/apk/debug/app-debug.apk`.
