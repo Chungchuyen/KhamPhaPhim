@@ -680,12 +680,12 @@ object NguonDuLieu {
     /** Chuẩn hoá tên phim để so khớp: bỏ dấu, chữ thường, gọn khoảng trắng. */
     private fun chuanHoaTen(ten: String): String {
         val khongDau = Normalizer.normalize(ten, Normalizer.Form.NFD)
-            .replace(Regex("\p{Mn}+"), "")
+            .replace(Regex("\\p{Mn}+"), "")
             .replace('đ', 'd').replace('Đ', 'D')
         return khongDau.lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("\\s+"), " ")
     }
 
     private fun slugTuTen(ten: String): String =
@@ -697,7 +697,7 @@ object NguonDuLieu {
         val b = chuanHoaTen(tenTinHieu)
         if (a.isBlank() || b.isBlank()) return false
         if (a == b) return true
-        val mauHauTo = Regex("\s+(phan|mua)\s+\d+$")
+        val mauHauTo = Regex("\\s+(phan|mua)\\s+\\d+$")
         val aCoBan = a.replace(mauHauTo, "")
         val bCoBan = b.replace(mauHauTo, "")
         return aCoBan.isNotBlank() && aCoBan == bCoBan &&

@@ -873,7 +873,7 @@ private fun ManHinhCuaToi(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        Bình luận tiếng Việt từ VieON và MoMo luôn hiển thị sẵn. " +
+                        "Bình luận tiếng Việt từ VieON và MoMo luôn hiển thị sẵn. " +
                             "Để xem thêm nhận xét của người xem quốc tế trên TMDB " +
                             "(dịch tự động sang tiếng Việt), hãy dán khóa TMDB " +
                             "miễn phí của bạn vào đây. Lấy khóa tại " +
@@ -951,7 +951,7 @@ private fun ManHinhCuaToi(
                             "Tín hiệu quan tâm chính thống lấy từ bảng Top tuần của Moveek và " +
                             "Top 10 của VieON. Điểm đánh giá lấy từ dữ liệu TMDB và IMDb đi kèm " +
                             "từng phim, cùng điểm khán giả VieON khi có. " +
-                            Bình luận người xem lấy từ trang phim công khai của VieON và MoMo Cinema; " +
+                            "Bình luận người xem lấy từ trang phim công khai của VieON và MoMo Cinema; " +
                             "nhận xét quốc tế lấy từ TMDB khi bạn nhập khóa của mình, " +
                             "bản dịch tự động qua MyMemory kèm nhãn rõ ràng. " +
                             "Ứng dụng chỉ giúp khám phá và xếp hạng phim, không phát phim " +
