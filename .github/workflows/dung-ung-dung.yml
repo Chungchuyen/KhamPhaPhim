@@ -3,15 +3,23 @@ name: Dựng ứng dụng Android
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: dung-ung-dung-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   dung-ban-thu:
     name: Dựng bản thử (APK)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Lấy mã nguồn
         uses: actions/checkout@v4
@@ -22,16 +30,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Cài Gradle 8.9
+      - name: Cài Gradle 8.9 và bật bộ đệm phụ thuộc
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Tạo Gradle Wrapper (repository chưa có tệp nhị phân của wrapper)
-        run: gradle wrapper --gradle-version 8.9
+          cache-provider: basic
+          cache-read-only: false
 
       - name: Dựng ứng dụng bản thử
-        run: ./gradlew assembleDebug --stacktrace
+        run: >-
+          gradle assembleDebug
+          --build-cache
+          --parallel
+          --configuration-cache
+          --max-workers=4
+          -Dkotlin.incremental=true
+          -Dorg.gradle.jvmargs=-Xmx3g
+          --stacktrace
 
       - name: Tải tệp cài đặt lên
         uses: actions/upload-artifact@v4
@@ -39,3 +54,4 @@ jobs:
           name: KhamPhaPhim-ban-thu
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          compression-level: 0
