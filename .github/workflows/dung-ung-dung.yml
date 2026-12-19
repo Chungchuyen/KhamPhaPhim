@@ -1,0 +1,41 @@
+name: Dựng ứng dụng Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dung-ban-thu:
+    name: Dựng bản thử (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cài Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Tạo Gradle Wrapper (repository chưa có tệp nhị phân của wrapper)
+        run: gradle wrapper --gradle-version 8.9
+
+      - name: Dựng ứng dụng bản thử
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Tải tệp cài đặt lên
+        uses: actions/upload-artifact@v4
+        with:
+          name: KhamPhaPhim-ban-thu
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
