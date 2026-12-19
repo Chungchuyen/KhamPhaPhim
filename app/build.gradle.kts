@@ -7,18 +7,27 @@ plugins {
 android {
     namespace = "com.phimhay.khampha"
     compileSdk = 35
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "com.phimhay.khampha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.2.3"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Bản phát hành tối ưu thật sự: R8 thu gọn + tối ưu mã,
+            // thu gọn tài nguyên, tắt gỡ lỗi. Bản debug của Compose
+            // chậm rõ rệt nên từ bản này gửi APK release.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            // Ký bằng khóa debug sẵn có để cài trực tiếp/cài đè lên
+            // các bản thử trước mà không cần gỡ ứng dụng.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -35,6 +44,11 @@ android {
     buildFeatures {
         compose = true
     }
+    lint {
+        // Máy dựng ngoại tuyến không có thư viện lint; tắt bước kiểm
+        // tra lint của bản phát hành, không ảnh hưởng ứng dụng.
+        checkReleaseBuilds = false
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -48,9 +62,12 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // Chỉ dùng 8 biểu tượng cơ bản nên lấy bộ lõi nhẹ thay cho bộ
+    // mở rộng rất nặng (kéo theo hàng nghìn biểu tượng không dùng).
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("io.coil-kt:coil-compose:2.7.0")
