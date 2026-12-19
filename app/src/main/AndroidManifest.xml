@@ -10,6 +10,7 @@
         android:label="Phim Hay"
         android:supportsRtl="true"
         android:theme="@style/Theme.PhimHay"
+        android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"

@@ -3,6 +3,7 @@ package com.phimhay.khampha
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -69,12 +72,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.phimhay.khampha.data.KetQuaNhanXet
 import com.phimhay.khampha.data.NguonDuLieu
+import com.phimhay.khampha.data.NhanXet
 import com.phimhay.khampha.data.Phim
 import com.phimhay.khampha.data.TrangThaiCaNhan
 import kotlinx.coroutines.launch
@@ -127,12 +134,28 @@ private fun UngDungPhimHay() {
     var danhSachPhim by remember { mutableStateOf<List<Phim>>(emptyList()) }
     var phimDangXem by remember { mutableStateOf<Phim?>(null) }
 
+    // Giữ vị trí cuộn của từng mục khi mở chi tiết phim rồi quay lại:
+    // trạng thái cuộn sống ở cấp này nên không bị mất khi màn hình chi tiết hiện lên.
+    val cuonTrangChu = rememberLazyListState()
+    val cuonXepHang = rememberLazyListState()
+    val cuonTimKiem = rememberLazyListState()
+    val cuonCuaToi = rememberLazyListState()
+
+    var khoaTmdb by remember {
+        mutableStateOf(
+            boiCanh.getSharedPreferences(TEN_TEP_LUU, Context.MODE_PRIVATE)
+                .getString(KHOA_TMDB, "") ?: ""
+        )
+    }
     val trangThaiCaNhan = remember { mutableStateMapOf<String, TrangThaiCaNhan>() }
     val diemCaNhan = remember { mutableStateMapOf<String, Int>() }
     val phimDaLuu = remember { mutableStateMapOf<String, Phim>() }
 
     LaunchedEffect(Unit) {
         docDuLieuCaNhan(boiCanh, trangThaiCaNhan, diemCaNhan, phimDaLuu)
+        // Ghi lại ngay để dọn các phim cũ không còn trạng thái/điểm cá nhân
+        // còn sót trong dữ liệu lưu của bản trước.
+        luuDuLieuCaNhan(boiCanh, trangThaiCaNhan, diemCaNhan, phimDaLuu)
     }
 
     fun taiDuLieu() {
@@ -158,9 +181,19 @@ private fun UngDungPhimHay() {
 
     LaunchedEffect(Unit) { taiDuLieu() }
 
+    // Phim chỉ ở lại "Danh sách của tôi" khi còn trạng thái cá nhân
+    // hoặc còn điểm cá nhân. Bỏ hết cả hai thì xóa khỏi danh sách đã lưu
+    // ngay lập tức, và dữ liệu lưu trên máy cũng được dọn theo.
+    fun donPhimNeuKhongConCaNhan(phim: Phim) {
+        if (trangThaiCaNhan[phim.khoa] == null && (diemCaNhan[phim.khoa] ?: 0) <= 0) {
+            phimDaLuu.remove(phim.khoa)
+        }
+    }
+
     fun doiTrangThai(phim: Phim, trangThai: TrangThaiCaNhan) {
         if (trangThaiCaNhan[phim.khoa] == trangThai) {
             trangThaiCaNhan.remove(phim.khoa)
+            donPhimNeuKhongConCaNhan(phim)
         } else {
             trangThaiCaNhan[phim.khoa] = trangThai
             phimDaLuu[phim.khoa] = phim
@@ -169,9 +202,26 @@ private fun UngDungPhimHay() {
     }
 
     fun chamDiem(phim: Phim, diem: Int) {
-        diemCaNhan[phim.khoa] = diem
-        phimDaLuu[phim.khoa] = phim
+        if (diemCaNhan[phim.khoa] == diem) {
+            // Bấm lại đúng số sao đang chấm là xóa điểm cá nhân.
+            diemCaNhan.remove(phim.khoa)
+            donPhimNeuKhongConCaNhan(phim)
+        } else {
+            diemCaNhan[phim.khoa] = diem
+            phimDaLuu[phim.khoa] = phim
+        }
         luuDuLieuCaNhan(boiCanh, trangThaiCaNhan, diemCaNhan, phimDaLuu)
+    }
+
+    // Vuốt từ cạnh màn hình hoặc bấm nút quay lại:
+    // đang xem chi tiết phim thì trở về danh sách trước đó,
+    // đang ở mục khác thì trở về Trang chủ,
+    // chỉ khi đang ở Trang chủ mới thoát ứng dụng.
+    BackHandler(enabled = phimDangXem != null) {
+        phimDangXem = null
+    }
+    BackHandler(enabled = phimDangXem == null && manHinh != ManHinh.TRANG_CHU) {
+        manHinh = ManHinh.TRANG_CHU
     }
 
     val phimChiTiet = phimDangXem
@@ -182,7 +232,8 @@ private fun UngDungPhimHay() {
             diemCuaToi = diemCaNhan[phimChiTiet.khoa] ?: 0,
             khiQuayLai = { phimDangXem = null },
             khiDoiTrangThai = { doiTrangThai(phimChiTiet, it) },
-            khiChamDiem = { chamDiem(phimChiTiet, it) }
+            khiChamDiem = { chamDiem(phimChiTiet, it) },
+            khoaTmdb = khoaTmdb
         )
         return
     }
@@ -196,7 +247,9 @@ private fun UngDungPhimHay() {
                         Text(
                             "Phim nào đang được quan tâm tại Việt Nam?",
                             color = ChuPhu,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -253,20 +306,32 @@ private fun UngDungPhimHay() {
                     ManHinh.TRANG_CHU -> ManHinhTrangChu(
                         danhSachPhim = danhSachPhim,
                         thongBao = loiTai,
+                        trangThaiCuon = cuonTrangChu,
                         khiChonPhim = { phimDangXem = it }
                     )
                     ManHinh.XEP_HANG -> ManHinhXepHang(
                         danhSachPhim = danhSachPhim,
+                        trangThaiCuon = cuonXepHang,
                         khiChonPhim = { phimDangXem = it }
                     )
                     ManHinh.TIM_KIEM -> ManHinhTimKiem(
                         phimGoiY = danhSachPhim,
+                        trangThaiCuon = cuonTimKiem,
                         khiChonPhim = { phimDangXem = it }
                     )
                     ManHinh.CUA_TOI -> ManHinhCuaToi(
                         phimDaLuu = phimDaLuu.values.toList(),
                         trangThaiCaNhan = trangThaiCaNhan,
                         diemCaNhan = diemCaNhan,
+                        trangThaiCuon = cuonCuaToi,
+                        khoaTmdb = khoaTmdb,
+                        khiLuuKhoaTmdb = { khoaMoi ->
+                            khoaTmdb = khoaMoi.trim()
+                            boiCanh.getSharedPreferences(TEN_TEP_LUU, Context.MODE_PRIVATE)
+                                .edit()
+                                .putString(KHOA_TMDB, khoaTmdb)
+                                .apply()
+                        },
                         khiChonPhim = { phimDangXem = it }
                     )
                 }
@@ -309,6 +374,7 @@ private fun TrangThaiLoi(thongBao: String, khiThuLai: () -> Unit) {
 private fun ManHinhTrangChu(
     danhSachPhim: List<Phim>,
     thongBao: String,
+    trangThaiCuon: LazyListState,
     khiChonPhim: (Phim) -> Unit
 ) {
     val bayGio = System.currentTimeMillis()
@@ -329,6 +395,7 @@ private fun ManHinhTrangChu(
     }
 
     LazyColumn(
+        state = trangThaiCuon,
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -352,6 +419,35 @@ private fun ManHinhTrangChu(
     }
 }
 
+
+/**
+ * Ảnh phim tải bằng Coil với kích thước giới hạn theo đúng chỗ hiển thị,
+ * có hiệu ứng mờ dần và nền chờ, để cuộn danh sách không bị giật.
+ */
+@Composable
+private fun AnhPhim(
+    duongDan: String,
+    moTa: String,
+    modifier: Modifier = Modifier,
+    rongPx: Int,
+    caoPx: Int
+) {
+    val boiCanh = LocalContext.current
+    val yeuCau = remember(duongDan, rongPx, caoPx) {
+        ImageRequest.Builder(boiCanh)
+            .data(duongDan)
+            .size(rongPx, caoPx)
+            .crossfade(true)
+            .build()
+    }
+    AsyncImage(
+        model = yeuCau,
+        contentDescription = moTa,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.background(TheToi)
+    )
+}
+
 @Composable
 private fun ThePhimNoiBat(phim: Phim, khiBam: () -> Unit) {
     Box(
@@ -360,11 +456,12 @@ private fun ThePhimNoiBat(phim: Phim, khiBam: () -> Unit) {
             .aspectRatio(16f / 10f)
             .clickable { khiBam() }
     ) {
-        AsyncImage(
-            model = phim.anhNen.ifBlank { phim.anhBia },
-            contentDescription = "Ảnh phim ${phim.tenTiengViet}",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+        AnhPhim(
+            duongDan = phim.anhNen.ifBlank { phim.anhBia },
+            moTa = "Ảnh phim ${phim.tenTiengViet}",
+            modifier = Modifier.fillMaxSize(),
+            rongPx = 720,
+            caoPx = 450
         )
         Box(
             modifier = Modifier
@@ -380,7 +477,10 @@ private fun ThePhimNoiBat(phim: Phim, khiBam: () -> Unit) {
                 .align(Alignment.BottomStart)
                 .padding(16.dp)
         ) {
-            NhanNho("Đang được quan tâm nhất")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                NhanNho("Đang được quan tâm nhất")
+                phim.nhanTinHieu.forEach { nhan -> NhanNho(nhan) }
+            }
             Spacer(Modifier.height(6.dp))
             Text(
                 phim.tenTiengViet,
@@ -428,15 +528,15 @@ private fun ThePhimNho(phim: Phim, khiBam: () -> Unit) {
             .width(128.dp)
             .clickable { khiBam() }
     ) {
-        AsyncImage(
-            model = phim.anhBia,
-            contentDescription = "Áp phích phim ${phim.tenTiengViet}",
-            contentScale = ContentScale.Crop,
+        AnhPhim(
+            duongDan = phim.anhBia,
+            moTa = "Áp phích phim ${phim.tenTiengViet}",
             modifier = Modifier
                 .width(128.dp)
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(TheToi)
+                .clip(RoundedCornerShape(10.dp)),
+            rongPx = 256,
+            caoPx = 384
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -469,11 +569,25 @@ private fun ThePhimNho(phim: Phim, khiBam: () -> Unit) {
                 )
             }
         }
+        if (phim.nhanTinHieu.isNotEmpty()) {
+            Text(
+                phim.nhanTinHieu.joinToString(" • "),
+                color = Vang,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @Composable
-private fun ManHinhXepHang(danhSachPhim: List<Phim>, khiChonPhim: (Phim) -> Unit) {
+private fun ManHinhXepHang(
+    danhSachPhim: List<Phim>,
+    trangThaiCuon: LazyListState,
+    khiChonPhim: (Phim) -> Unit
+) {
     var bangDangChon by remember { mutableStateOf(0) }
     val cacBang = listOf("Quan tâm tại Việt Nam", "Đánh giá cao", "Phim bộ", "Phim lẻ")
     val bayGio = System.currentTimeMillis()
@@ -505,14 +619,17 @@ private fun ManHinhXepHang(danhSachPhim: List<Phim>, khiChonPhim: (Phim) -> Unit
             }
         }
         Text(
-            "Xếp hạng dựa trên độ mới cập nhật, số nguồn Việt Nam cùng xuất hiện, " +
-                "điểm TMDB và IMDb. Đây là tín hiệu tham khảo, không phải lượt xem chính thức.",
+            "Điểm quan tâm tại Việt Nam gồm: Moveek 35% (Top tuần), VieON 25% (Top 10), " +
+                "KKPhim và NguonC 40% (độ mới cập nhật, số nguồn cùng xuất hiện, điểm TMDB/IMDb). " +
+                "Nguồn nào lỗi thì trọng số tự chia lại. Đây là tín hiệu tham khảo, " +
+                "không phải lượt xem chính thức.",
             color = ChuPhu,
             fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
         Spacer(Modifier.height(10.dp))
         LazyColumn(
+            state = trangThaiCuon,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -524,7 +641,12 @@ private fun ManHinhXepHang(danhSachPhim: List<Phim>, khiChonPhim: (Phim) -> Unit
 }
 
 @Composable
-private fun DongXepHang(thuHang: Int, phim: Phim, khiBam: () -> Unit) {
+private fun DongXepHang(
+    thuHang: Int,
+    phim: Phim,
+    chuThichCaNhan: String = "",
+    khiBam: () -> Unit
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -536,22 +658,24 @@ private fun DongXepHang(thuHang: Int, phim: Phim, khiBam: () -> Unit) {
             modifier = Modifier.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                thuHang.toString(),
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (thuHang <= 3) Vang else ChuPhu,
-                modifier = Modifier.width(40.dp)
-            )
-            AsyncImage(
-                model = phim.anhBia,
-                contentDescription = "Áp phích phim ${phim.tenTiengViet}",
-                contentScale = ContentScale.Crop,
+            if (thuHang > 0) {
+                Text(
+                    thuHang.toString(),
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (thuHang <= 3) Vang else ChuPhu,
+                    modifier = Modifier.width(40.dp)
+                )
+            }
+            AnhPhim(
+                duongDan = phim.anhBia,
+                moTa = "Áp phích phim ${phim.tenTiengViet}",
                 modifier = Modifier
                     .width(52.dp)
                     .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(NenToi)
+                    .clip(RoundedCornerShape(8.dp)),
+                rongPx = 156,
+                caoPx = 234
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -562,7 +686,23 @@ private fun DongXepHang(thuHang: Int, phim: Phim, khiBam: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(thongTinNgan(phim), color = ChuPhu, fontSize = 13.sp)
+                if (chuThichCaNhan.isNotBlank()) {
+                    Text(
+                        chuThichCaNhan,
+                        color = Vang,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Text(phim.lyDoHot, color = Vang, fontSize = 12.sp)
+                if (phim.nhanTinHieu.isNotEmpty()) {
+                    Text(
+                        phim.nhanTinHieu.joinToString(" • "),
+                        color = Vang,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
             if (phim.diemChatLuong > 0) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -575,7 +715,11 @@ private fun DongXepHang(thuHang: Int, phim: Phim, khiBam: () -> Unit) {
 }
 
 @Composable
-private fun ManHinhTimKiem(phimGoiY: List<Phim>, khiChonPhim: (Phim) -> Unit) {
+private fun ManHinhTimKiem(
+    phimGoiY: List<Phim>,
+    trangThaiCuon: LazyListState,
+    khiChonPhim: (Phim) -> Unit
+) {
     var tuKhoa by remember { mutableStateOf("") }
     var dangTim by remember { mutableStateOf(false) }
     var ketQua by remember { mutableStateOf<List<Phim>>(emptyList()) }
@@ -605,13 +749,29 @@ private fun ManHinhTimKiem(phimGoiY: List<Phim>, khiChonPhim: (Phim) -> Unit) {
             OutlinedTextField(
                 value = tuKhoa,
                 onValueChange = { tuKhoa = it },
-                label = { Text("Nhập tên phim tiếng Việt hoặc tên gốc") },
+                label = {
+                    Text(
+                        "Nhập tên phim",
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                placeholder = {
+                    Text(
+                        "Tên tiếng Việt hoặc tên gốc",
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                textStyle = TextStyle(fontSize = 15.sp),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(10.dp))
             Button(onClick = { thucHienTimKiem() }, enabled = !dangTim) {
-                Text("Tìm")
+                Text("Tìm", fontSize = 14.sp, maxLines = 1)
             }
         }
         when {
@@ -622,6 +782,7 @@ private fun ManHinhTimKiem(phimGoiY: List<Phim>, khiChonPhim: (Phim) -> Unit) {
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             ketQua.isNotEmpty() -> LazyColumn(
+                state = trangThaiCuon,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -638,11 +799,12 @@ private fun ManHinhTimKiem(phimGoiY: List<Phim>, khiChonPhim: (Phim) -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
+                    state = trangThaiCuon,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(phimGoiY.take(15), key = { it.khoa }) { phim ->
-                        DongXepHang(phimGoiY.indexOf(phim) + 1, phim) { khiChonPhim(phim) }
+                    itemsIndexed(phimGoiY.take(15), key = { _, phim -> phim.khoa }) { viTri, phim ->
+                        DongXepHang(viTri + 1, phim) { khiChonPhim(phim) }
                     }
                 }
             }
@@ -655,9 +817,18 @@ private fun ManHinhCuaToi(
     phimDaLuu: List<Phim>,
     trangThaiCaNhan: Map<String, TrangThaiCaNhan>,
     diemCaNhan: Map<String, Int>,
+    trangThaiCuon: LazyListState,
+    khoaTmdb: String,
+    khiLuuKhoaTmdb: (String) -> Unit,
     khiChonPhim: (Phim) -> Unit
 ) {
+    // Chỉ hiện phim còn trạng thái cá nhân hoặc còn điểm cá nhân.
+    // Lớp lọc này cũng dọn luôn dữ liệu cũ từ bản trước còn sót lại.
+    val phimConCaNhan = phimDaLuu.filter { phim ->
+        trangThaiCaNhan[phim.khoa] != null || (diemCaNhan[phim.khoa] ?: 0) > 0
+    }
     LazyColumn(
+        state = trangThaiCuon,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -669,7 +840,7 @@ private fun ManHinhCuaToi(
                 fontSize = 13.sp
             )
         }
-        if (phimDaLuu.isEmpty()) {
+        if (phimConCaNhan.isEmpty()) {
             item {
                 Text(
                     "Bạn chưa lưu phim nào. Hãy mở một bộ phim rồi chọn Yêu thích, " +
@@ -678,17 +849,91 @@ private fun ManHinhCuaToi(
                 )
             }
         }
-        items(phimDaLuu, key = { it.khoa }) { phim ->
-            Column {
-                DongXepHang(0, phim) { khiChonPhim(phim) }
-                val trangThai = trangThaiCaNhan[phim.khoa]?.nhan
-                val diem = diemCaNhan[phim.khoa]
-                val chuThich = listOfNotNull(
-                    trangThai,
-                    diem?.let { "Điểm của tôi: $it/5 sao" }
-                ).joinToString(" • ")
-                if (chuThich.isNotBlank()) {
-                    Text(chuThich, color = Vang, fontSize = 13.sp)
+        items(phimConCaNhan, key = { it.khoa }) { phim ->
+            val trangThai = trangThaiCaNhan[phim.khoa]?.nhan
+            val diem = diemCaNhan[phim.khoa]?.takeIf { it > 0 }
+            val chuThich = listOfNotNull(
+                trangThai,
+                diem?.let { "Điểm của tôi: $it/5 sao" }
+            ).joinToString(" • ")
+            // Nhãn cá nhân nằm ngay trong thẻ, dưới tên phim của chính phim đó.
+            DongXepHang(0, phim, chuThichCaNhan = chuThich) { khiChonPhim(phim) }
+        }
+        item {
+            Spacer(Modifier.height(12.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = TheToi),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Nhận xét quốc tế từ TMDB",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        Bình luận tiếng Việt từ VieON và MoMo luôn hiển thị sẵn. " +
+                            "Để xem thêm nhận xét của người xem quốc tế trên TMDB " +
+                            "(dịch tự động sang tiếng Việt), hãy dán khóa TMDB " +
+                            "miễn phí của bạn vào đây. Lấy khóa tại " +
+                            "themoviedb.org/settings/api sau khi tạo tài khoản TMDB. " +
+                            "Khóa chỉ lưu trên máy này, không gửi đi nơi khác " +
+                            "ngoài TMDB khi tải nhận xét.",
+                        color = ChuPhu,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    var khoaDangNhap by remember(khoaTmdb) { mutableStateOf(khoaTmdb) }
+                    var daLuuKhoa by remember { mutableStateOf(false) }
+                    OutlinedTextField(
+                        value = khoaDangNhap,
+                        onValueChange = {
+                            khoaDangNhap = it
+                            daLuuKhoa = false
+                        },
+                        label = {
+                            Text(
+                                "Khóa TMDB của bạn",
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                "Dán khóa vào đây",
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        textStyle = TextStyle(fontSize = 14.sp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            khiLuuKhoaTmdb(khoaDangNhap)
+                            daLuuKhoa = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            when {
+                                daLuuKhoa && khoaDangNhap.isNotBlank() ->
+                                    "Đã lưu khóa, mở phim để xem nhận xét"
+                                daLuuKhoa -> "Đã xóa khóa TMDB"
+                                khoaTmdb.isNotBlank() -> "Cập nhật khóa TMDB"
+                                else -> "Lưu khóa TMDB"
+                            },
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -703,7 +948,12 @@ private fun ManHinhCuaToi(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Thông tin phim và tín hiệu cập nhật được tổng hợp từ KKPhim và NguonC. " +
-                            "Điểm đánh giá lấy từ dữ liệu TMDB và IMDb đi kèm từng phim. " +
+                            "Tín hiệu quan tâm chính thống lấy từ bảng Top tuần của Moveek và " +
+                            "Top 10 của VieON. Điểm đánh giá lấy từ dữ liệu TMDB và IMDb đi kèm " +
+                            "từng phim, cùng điểm khán giả VieON khi có. " +
+                            Bình luận người xem lấy từ trang phim công khai của VieON và MoMo Cinema; " +
+                            "nhận xét quốc tế lấy từ TMDB khi bạn nhập khóa của mình, " +
+                            "bản dịch tự động qua MyMemory kèm nhãn rõ ràng. " +
                             "Ứng dụng chỉ giúp khám phá và xếp hạng phim, không phát phim " +
                             "và không dẫn tới nơi xem không chính thức.",
                         color = ChuPhu,
@@ -735,14 +985,26 @@ private fun ManHinhChiTiet(
     diemCuaToi: Int,
     khiQuayLai: () -> Unit,
     khiDoiTrangThai: (TrangThaiCaNhan) -> Unit,
-    khiChamDiem: (Int) -> Unit
+    khiChamDiem: (Int) -> Unit,
+    khoaTmdb: String
 ) {
     var phim by remember(phimBanDau.khoa) { mutableStateOf(phimBanDau) }
     var dangTaiChiTiet by remember(phimBanDau.khoa) { mutableStateOf(true) }
+    var ketQuaNhanXet by remember(phimBanDau.khoa) {
+        mutableStateOf<KetQuaNhanXet?>(null)
+    }
 
     LaunchedEffect(phimBanDau.khoa) {
         phim = NguonDuLieu.layChiTiet(phimBanDau)
         dangTaiChiTiet = false
+    }
+    // Nhận xét tải lười riêng, không chặn phần chi tiết còn lại.
+    LaunchedEffect(phimBanDau.khoa, khoaTmdb) {
+        ketQuaNhanXet = runCatching {
+            NguonDuLieu.layNhanXet(phimBanDau, khoaTmdb)
+        }.getOrElse {
+            KetQuaNhanXet(daCoKhoaTmdb = khoaTmdb.isNotBlank(), coLoiMang = true)
+        }
     }
 
     Scaffold(
@@ -773,11 +1035,12 @@ private fun ManHinhChiTiet(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
             ) {
-                AsyncImage(
-                    model = phim.anhNen.ifBlank { phim.anhBia },
-                    contentDescription = "Ảnh phim ${phim.tenTiengViet}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                AnhPhim(
+                    duongDan = phim.anhNen.ifBlank { phim.anhBia },
+                    moTa = "Ảnh phim ${phim.tenTiengViet}",
+                    modifier = Modifier.fillMaxSize(),
+                    rongPx = 720,
+                    caoPx = 405
                 )
                 Box(
                     modifier = Modifier
@@ -791,15 +1054,15 @@ private fun ManHinhChiTiet(
             }
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Row {
-                    AsyncImage(
-                        model = phim.anhBia,
-                        contentDescription = "Áp phích phim ${phim.tenTiengViet}",
-                        contentScale = ContentScale.Crop,
+                    AnhPhim(
+                        duongDan = phim.anhBia,
+                        moTa = "Áp phích phim ${phim.tenTiengViet}",
                         modifier = Modifier
                             .width(104.dp)
                             .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(TheToi)
+                            .clip(RoundedCornerShape(10.dp)),
+                        rongPx = 312,
+                        caoPx = 468
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -829,6 +1092,19 @@ private fun ManHinhChiTiet(
                                 fontSize = 14.sp
                             )
                         }
+                        if (phim.thoiLuong.isNotBlank()) {
+                            Text(
+                                "Thời lượng: ${phim.thoiLuong}",
+                                color = ChuPhu,
+                                fontSize = 14.sp
+                            )
+                        }
+                        if (phim.nhanTinHieu.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                phim.nhanTinHieu.forEach { nhan -> NhanNho(nhan) }
+                            }
+                        }
                     }
                 }
 
@@ -856,15 +1132,59 @@ private fun ManHinhChiTiet(
                             "${dinhDangSo(phim.luotChamImdb)} lượt chấm"
                         )
                     }
-                    if (phim.diemChatLuong == 0.0) {
+                    if (phim.hangMoveek > 0) {
+                        if (phim.phanTramThichMoveek > 0) {
+                            TheDiem(
+                                "Khán giả Moveek thích",
+                                "${phim.phanTramThichMoveek}%",
+                                if (phim.luotDanhGiaMoveek > 0) {
+                                    "${dinhDangSo(phim.luotDanhGiaMoveek)} lượt đánh giá"
+                                } else {
+                                    "Top tuần Moveek #${phim.hangMoveek}"
+                                }
+                            )
+                        } else {
+                            TheDiem(
+                                "Moveek",
+                                "#${phim.hangMoveek}",
+                                "Top tuần này"
+                            )
+                        }
+                    }
+                    if (phim.diemVieon > 0 || phim.hangVieon > 0) {
+                        TheDiem(
+                            "Điểm VieON",
+                            if (phim.diemVieon > 0) dinhDangDiem(phim.diemVieon) else "#${phim.hangVieon}",
+                            when {
+                                phim.diemVieon > 0 && phim.hangVieon > 0 ->
+                                    "Thang 5 • Top 10 VieON #${phim.hangVieon}"
+                                phim.diemVieon > 0 -> "Thang 5"
+                                else -> "Top 10 VieON"
+                            }
+                        )
+                    }
+                    if (phim.diemChatLuong == 0.0 && phim.hangMoveek == 0 &&
+                        phim.hangVieon == 0 && phim.diemVieon == 0.0
+                    ) {
                         Text("Chưa có đủ điểm đánh giá cho phim này.", color = ChuPhu)
                     }
                 }
+
+                Spacer(Modifier.height(20.dp))
+                MucNhanXetNguoiXem(phim = phim, ketQua = ketQuaNhanXet)
 
                 Spacer(Modifier.height(18.dp))
                 Text("Vì sao phim này đang được quan tâm?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(Modifier.height(6.dp))
                 Text("• ${phim.lyDoHot}", color = ChuPhu)
+                phim.nhanTinHieu.forEach { nhan ->
+                    Text("• $nhan", color = ChuPhu)
+                }
+                Text(
+                    "• Điểm quan tâm tại Việt Nam: " +
+                        "${dinhDangDiem(phim.diemQuanTam(System.currentTimeMillis()))}/100",
+                    color = ChuPhu
+                )
                 Text("• Nguồn đã ghi nhận: ${phim.nguon.joinToString(", ")}", color = ChuPhu)
                 Text("• Tình trạng tập: ${phim.tapHienTai}" +
                     if (phim.tongSoTap > 0) " trên tổng ${phim.tongSoTap} tập" else "",
@@ -906,7 +1226,10 @@ private fun ManHinhChiTiet(
                 Spacer(Modifier.height(20.dp))
                 Text("Danh sách của tôi", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     TrangThaiCaNhan.entries.forEach { muc ->
                         FilterChip(
                             selected = trangThai == muc,
@@ -941,11 +1264,225 @@ private fun ManHinhChiTiet(
                     }
                 }
                 if (diemCuaToi > 0) {
-                    Text("Bạn đã chấm phim này $diemCuaToi/5 sao.", color = ChuPhu)
+                    Text(
+                        "Bạn đã chấm phim này $diemCuaToi/5 sao. " +
+                            "Bấm lại đúng số sao đó để xóa điểm.",
+                        color = ChuPhu
+                    )
                 }
                 Spacer(Modifier.height(32.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun MucNhanXetNguoiXem(phim: Phim, ketQua: KetQuaNhanXet?) {
+    var soHienThi by remember(phim.khoa) { mutableStateOf(3) }
+    Text(
+        "Người xem nói gì về phim này?",
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp
+    )
+    Spacer(Modifier.height(8.dp))
+    when {
+        ketQua == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(color = Vang, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Đang tải bình luận của người xem…", color = ChuPhu)
+        }
+        ketQua.danhSach.isEmpty() -> {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = TheToi),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        if (ketQua.coLoiMang) {
+                            "Chưa tải được bình luận lúc này. Bạn kiểm tra mạng " +
+                                "rồi mở lại phim sau nhé."
+                        } else {
+                            "Chưa có bình luận nào cho phim này trên VieON và MoMo" +
+                                if (ketQua.daCoKhoaTmdb) " và TMDB." else "."
+                        },
+                        color = ChuPhu,
+                        lineHeight = 20.sp
+                    )
+                    val goiY = when {
+                        phim.diemChatLuong >= 80 ->
+                            "Điểm tổng hợp đang rất cao, nhiều khả năng đây là phim đáng xem."
+                        phim.diemChatLuong >= 70 ->
+                            "Điểm tổng hợp khá tốt, bạn có thể cân nhắc xem thử."
+                        phim.diemChatLuong > 0 ->
+                            "Điểm tổng hợp ở mức trung bình, hãy xem thêm thể loại " +
+                                "và nội dung trước khi quyết định."
+                        phim.hangMoveek > 0 || phim.hangVieon > 0 ->
+                            "Phim đang được nhiều người quan tâm tại Việt Nam " +
+                                "dù chưa có bình luận chi tiết."
+                        else ->
+                            "Phim còn mới nên chưa có nhiều ý kiến từ người xem."
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(goiY, color = ChuPhu, lineHeight = 20.sp)
+                    if (!ketQua.daCoKhoaTmdb) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Mẹo: thêm khóa TMDB miễn phí của bạn ở mục Của tôi " +
+                                "để xem thêm nhận xét của người xem quốc tế, " +
+                                "được dịch tự động sang tiếng Việt.",
+                            color = Vang,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
+            }
+        }
+        else -> {
+            val tomTatNguon = ketQua.danhSach
+                .groupingBy { it.nguon }.eachCount()
+                .entries.joinToString(" • ") { "${it.value} từ ${it.key}" }
+            Text(tomTatNguon, color = ChuPhu, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            ketQua.danhSach.take(soHienThi).forEach { nhanXet ->
+                TheNhanXet(nhanXet)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (soHienThi < ketQua.danhSach.size) {
+                Button(
+                    onClick = { soHienThi += 5 },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Xem thêm nhận xét " +
+                            "(còn ${ketQua.danhSach.size - soHienThi})",
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (!ketQua.daCoKhoaTmdb &&
+                ketQua.danhSach.none { it.nguon == "TMDB" }
+            ) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Thêm khóa TMDB miễn phí ở mục Của tôi để xem thêm " +
+                        "nhận xét quốc tế đã dịch sang tiếng Việt.",
+                    color = ChuPhu,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TheNhanXet(nhanXet: NhanXet) {
+    var xemBanGoc by remember(nhanXet.khoa) { mutableStateOf(false) }
+    var moRong by remember(nhanXet.khoa) { mutableStateOf(false) }
+    val noiDung = if (nhanXet.laBanDich && !xemBanGoc) {
+        nhanXet.noiDungTiengViet
+    } else {
+        nhanXet.noiDungGoc
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = TheToi),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    nhanXet.tenNguoiNhanXet,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                NhanNho(nhanXet.nguon)
+            }
+            val dongPhu = listOfNotNull(
+                if (nhanXet.diemSao > 0) {
+                    "Chấm ${dinhDangDiem(nhanXet.diemSao)}/10"
+                } else null,
+                thoiGianTuongDoi(nhanXet.thoiGian)
+            ).joinToString(" • ")
+            if (dongPhu.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(dongPhu, color = ChuPhu, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                noiDung,
+                color = ChuPhu,
+                lineHeight = 21.sp,
+                maxLines = if (moRong) Int.MAX_VALUE else 6,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (noiDung.length > 320) {
+                    Text(
+                        if (moRong) "Thu gọn" else "Đọc tiếp",
+                        color = Vang,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable { moRong = !moRong }
+                            .padding(vertical = 6.dp)
+                    )
+                }
+                if (nhanXet.laBanDich) {
+                    Text(
+                        if (xemBanGoc) "Xem bản dịch" else "Xem bản gốc",
+                        color = Vang,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable { xemBanGoc = !xemBanGoc }
+                            .padding(vertical = 6.dp)
+                    )
+                }
+            }
+            when {
+                nhanXet.laBanDich && !xemBanGoc -> Text(
+                    "Bản dịch tự động từ tiếng Anh",
+                    color = ChuPhu,
+                    fontSize = 11.sp
+                )
+                nhanXet.nguon == "TMDB" && !nhanXet.laBanDich -> Text(
+                    "Nhận xét gốc bằng tiếng Anh từ TMDB",
+                    color = ChuPhu,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}
+
+/** Thời gian tương đối tiếng Việt, ví dụ "3 ngày trước". */
+private fun thoiGianTuongDoi(thoiGian: Long): String? {
+    if (thoiGian <= 0L) return null
+    val chenhLech = System.currentTimeMillis() - thoiGian
+    if (chenhLech < 0L) return null
+    val phut = chenhLech / 60_000L
+    val gio = phut / 60L
+    val ngay = gio / 24L
+    val thang = ngay / 30L
+    val nam = ngay / 365L
+    return when {
+        phut < 1L -> "Vừa xong"
+        phut < 60L -> "$phut phút trước"
+        gio < 24L -> "$gio giờ trước"
+        ngay < 30L -> "$ngay ngày trước"
+        thang < 12L -> "$thang tháng trước"
+        else -> "$nam năm trước"
     }
 }
 
@@ -998,6 +1535,7 @@ private fun dinhDangSo(so: Int): String =
 
 private const val TEN_TEP_LUU = "du_lieu_ca_nhan"
 private const val KHOA_DU_LIEU = "danh_sach_cua_toi"
+private const val KHOA_TMDB = "khoa_tmdb_cua_nguoi_dung"
 
 private fun luuDuLieuCaNhan(
     boiCanh: Context,
@@ -1007,6 +1545,8 @@ private fun luuDuLieuCaNhan(
 ) {
     val mang = JSONArray()
     for ((khoa, phim) in phimDaLuu) {
+        // Không lưu phim đã bỏ hết trạng thái và điểm cá nhân.
+        if (trangThaiCaNhan[khoa] == null && (diemCaNhan[khoa] ?: 0) <= 0) continue
         val o = JSONObject()
         o.put("khoa", khoa)
         o.put("tenTiengViet", phim.tenTiengViet)
@@ -1047,6 +1587,12 @@ private fun docDuLieuCaNhan(
             val o = mang.optJSONObject(i) ?: continue
             val khoa = o.optString("khoa")
             if (khoa.isBlank()) continue
+            val tenTrangThai = o.optString("trangThai")
+            val trangThai = TrangThaiCaNhan.entries.firstOrNull { it.name == tenTrangThai }
+            val diem = o.optInt("diemCuaToi", 0)
+            // Bỏ qua phim cũ không còn trạng thái và không còn điểm cá nhân
+            // (dữ liệu sót từ bản trước khi bỏ Yêu thích).
+            if (trangThai == null && diem <= 0) continue
             phimDaLuu[khoa] = Phim(
                 khoa = khoa,
                 tenTiengViet = o.optString("tenTiengViet"),
@@ -1069,10 +1615,7 @@ private fun docDuLieuCaNhan(
                 capNhatLuc = 0L,
                 duongDanKkphim = o.optString("duongDanKkphim")
             )
-            val tenTrangThai = o.optString("trangThai")
-            TrangThaiCaNhan.entries.firstOrNull { it.name == tenTrangThai }
-                ?.let { trangThaiCaNhan[khoa] = it }
-            val diem = o.optInt("diemCuaToi", 0)
+            trangThai?.let { trangThaiCaNhan[khoa] = it }
             if (diem > 0) diemCaNhan[khoa] = diem
         }
     }
